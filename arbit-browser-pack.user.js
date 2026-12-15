@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArbitTerminal · Browser Pack
 // @namespace    ArbitTerminal.BrowserPack
-// @version      1.0.5
+// @version      1.0.6
 // @homepageURL  https://github.com/PanJuchko/ArbitTerminal-Browser-Pack
 // @updateURL    https://raw.githubusercontent.com/PanJuchko/ArbitTerminal-Browser-Pack/main/arbit-browser-pack.user.js
 // @downloadURL  https://raw.githubusercontent.com/PanJuchko/ArbitTerminal-Browser-Pack/main/arbit-browser-pack.user.js
@@ -2032,6 +2032,7 @@
     }
     function queueSignals(){if(!discovery && settings.live && !suspended)discovery=setTimeout(scanSignals,110);}
 
+    const autosaveDelay=5000;
     const pendingSaves=new Map();
     const editable=new Set(['openSpread','closeSpread','orderSize','maxOrderCount','tickIntervalMs','confirmationTickCountOpen','confirmationTickCountClose']);
     function saveButton(input) {
@@ -2052,26 +2053,67 @@
         }
         return null;
     }
-    function clearSaves(){for(const timer of pendingSaves.values())clearTimeout(timer);pendingSaves.clear();}
-    function scheduleSave(input) {
-        if(!settings.autosave || !editable.has(input?.dataset.field) || !input.closest('.trade-card'))return;
-        clearTimeout(pendingSaves.get(input));
-        const intended=input.value;
-        const timer=setTimeout(()=>{
-            pendingSaves.delete(input);
-            if(!settings.autosave || !input.isConnected || input.disabled || input.readOnly ||
-                input.value!==intended || !intended.trim() || !Number.isFinite(Number(intended.replace(',','.'))) || !input.validity.valid)return;
-            const button=saveButton(input);
-            if(button && !button.disabled && button.getAttribute('aria-disabled')!=='true')button.click();
-        },950);
-        pendingSaves.set(input,timer);
+    function cancelSave(input){
+        const edit=pendingSaves.get(input);
+        if(!edit)return;
+        clearTimeout(edit.timer);
+        edit.observer?.disconnect();
+        pendingSaves.delete(input);
+    }
+    function clearSaves(){for(const input of pendingSaves.keys())cancelSave(input);}
+    function commitSave(input,edit){
+        if(pendingSaves.get(input)!==edit)return;
+        cancelSave(input);
+        if(!settings.autosave || !input.isConnected || input.disabled || input.readOnly ||
+            input.closest('.trade-card')!==edit.card || cardId(edit.card)!==edit.id || input.dataset.field!==edit.field ||
+            input.value!==edit.value || !edit.value.trim() || !Number.isFinite(Number(edit.value.replace(',','.'))) ||
+            !input.validity.valid)return;
+        const button=saveButton(input);
+        if(button && !button.disabled && button.getAttribute('aria-disabled')!=='true')button.click();
+    }
+    function armSave(input,edit,delay){
+        clearTimeout(edit.timer);
+        edit.timer=setTimeout(()=>commitSave(input,edit),delay);
+    }
+    function scheduleSave(input,adjusting=false) {
+        if(!settings.autosave || !editable.has(input?.dataset.field))return;
+        const card=input.closest('.trade-card');
+        if(!card)return;
+        cancelSave(input);
+        const edit={card,id:cardId(card),field:input.dataset.field,value:input.value};
+        pendingSaves.set(input,edit);
+        if(!adjusting)return armSave(input,edit,autosaveDelay);
+        // Scaling can wait for the exchange's quantity step. Start the countdown
+        // only when the site actually updates this input, never on the old value.
+        edit.observer=new MutationObserver(()=>{
+            if(input.value===edit.value)return;
+            edit.observer.disconnect();
+            edit.observer=null;
+            edit.value=input.value;
+            armSave(input,edit,edit.outside ? 0 : autosaveDelay);
+        });
+        edit.observer.observe(input,{attributeFilter:['value']});
+        edit.timer=setTimeout(()=>cancelSave(input),autosaveDelay);
     }
     document.addEventListener('input',event=>{if(event.isTrusted)scheduleSave(event.target);},true);
     document.addEventListener('click',event=>{
         if(!settings.autosave || !event.isTrusted)return;
-        const button=elementOf(event.target)?.closest('.size-scale-btn,.count-step-btn');
-        const input=button?.closest('.field-group')?.querySelector('input[data-field]');
-        if(input)queueMicrotask(()=>scheduleSave(input));
+        const target=elementOf(event.target);
+        const button=target?.closest('button');
+        const adjusted=button?.matches('.size-scale-btn,.count-step-btn') &&
+            button.closest('.field-group')?.querySelector('input[data-field]');
+        for(const [input,edit] of pendingSaves){
+            if(input===target || input===adjusted)continue;
+            if(button?.matches('.save-btn') && button===saveButton(input)){
+                cancelSave(input);
+                continue;
+            }
+            // Finish the native click first, including turning autosave off.
+            if(edit.observer)edit.outside=true;
+            else armSave(input,edit,0);
+        }
+        // The site's +/- and ×2/÷2 handlers update controlled fields after capture.
+        if(adjusted)scheduleSave(adjusted,true);
     },true);
 
     let panel,launcher,note,pip,pipButton,pipMessage;
@@ -2149,6 +2191,17 @@
     html[data-abp-night] :is(.fh-header,.signal-filters,.card-alerts:focus){background-color:var(--bg-muted);border-color:var(--ui-border)}
     html[data-abp-night] :is(input:not([type=checkbox]):not([type=range]),select){background-color:var(--bg-input);color:var(--text-primary);border-color:var(--border-medium)}
     html[data-abp-night] :is(.fh-box,.navbar-container,.signal-card,.trade-card){color:var(--text-primary)}
+    /* Classic controls inherit the site's palette. Sections provides its own colors. */
+    html:not(.atd-sectioned-cards) .trade-card.abp-compact {
+      --atd-classic-background:var(--ui-panel,#182039);
+      --atd-classic-text:var(--ui-text,#eef1fb);
+      --atd-classic-border:var(--border-medium,#4a5568);
+      --atd-classic-field-background:var(--bg-input,#2a2a3d);
+      --atd-classic-protection-active-background:var(--ui-accent-soft,#343153);
+      --atd-classic-protection-active-text:var(--atd-classic-text);
+      --atd-classic-protection-active-border:var(--ui-accent,#8b72ff);
+    }
+    .trade-card.abp-compact .atd-tick-panel input[data-field=tickIntervalMs]{box-sizing:border-box;min-width:0}
     html.atd-sectioned-cards .trade-card.abp-terminal .abp-funding{gap:5px;flex-wrap:wrap}
     html:not(.atd-sectioned-cards) .trade-card.abp-terminal .abp-funding{justify-content:flex-start;gap:4px}
     html:not(.atd-sectioned-cards) .trade-card.abp-terminal .abp-funding strong{font-weight:inherit}
@@ -2270,7 +2323,7 @@
         funding:'Прогноз для обох бірж з урахуванням LONG і SHORT. Якщо цикли різні, ставки перераховуються на спільний період. Сума в доларах залежить від розміру позиції.',
         history:'В історії фандінгу обери період, щоб побачити суму ставок за напрямком картки. Прочерк на одній біржі рахується як нуль.',
         fees:'Fee — орієнтовна комісія за відкриття й закриття на обох біржах за базовими ставками паку.',
-        autosave:'Приблизно через секунду після останньої зміни скрипт натискає штатну кнопку збереження цього поля. Зміна одразу застосовується в терміналі.',
+        autosave:'Зберігає змінене поле через 5 секунд після останнього редагування або одразу після кліку поза полем. Зміна застосовується в терміналі.',
         rows:'Δ ціни показує зміну від ціни входу до поточної ціни виходу для кожної біржі. Плюс означає рух на користь позиції.',
         depth:'Сума в USDT для розрахунку ціни за кількома рівнями стакана. Впливає лише на Live spread у сигналах і PiP.'
     };
