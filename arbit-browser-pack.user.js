@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArbitTerminal · Browser Pack
 // @namespace    ArbitTerminal.BrowserPack
-// @version      1.0.3
+// @version      1.0.4
 // @homepageURL  https://github.com/PanJuchko/ArbitTerminal-Browser-Pack
 // @updateURL    https://raw.githubusercontent.com/PanJuchko/ArbitTerminal-Browser-Pack/main/arbit-browser-pack.user.js
 // @downloadURL  https://raw.githubusercontent.com/PanJuchko/ArbitTerminal-Browser-Pack/main/arbit-browser-pack.user.js
@@ -1335,8 +1335,262 @@
             cell.dataset.tone=!valid || !move?'neutral':move>0?'positive':'negative';
         }
     }
+    // Keep this controller identical in SignalBridge and the standalone Browser Pack.
+    function createCardFold() {
+        const key = "arbit-compact-cards-v1";
+        let compact = false;
+        try {
+            compact = (localStorage.getItem(key) ?? localStorage.getItem("atm-global-compact-mode-v3")) === "true";
+        } catch { /* Storage can be unavailable in a private browser. */ }
+
+        // data-help is present only on the first card. Use native field keys
+        // and the cells bounding the unlabeled Price and Adjustment rows too.
+        const stopField = 'input:is([data-field=forceCloseEnabled],[data-field=totalCloseEnabled])';
+        const stops = '.field-group:has(' + stopField + ':not(:checked)):not(:has(.save-btn:enabled))';
+        const details = 'tr:is(:has(> .leverage-cell), :has(> .max-size-cell),' +
+            ':has(> td > .wide-only):has(> td > button), [data-help="tradeCard.price"],' +
+            'tr:has(> .max-size-cell) + tr:has(+ tr > .pnl-cell)):not(:has(input,select,[contenteditable=true]))';
+        const style = document.createElement("style");
+        style.textContent = `
+            .trade-card .trade-details>p>button.at-card-fold {
+                display:inline-grid;place-items:center;box-sizing:border-box;cursor:pointer;
+                font:700 13px/1 'Segoe UI',sans-serif;color:var(--text-primary,inherit);
+                background:var(--bg-input,transparent);border:1px solid var(--border-medium,#677484);border-radius:5px;
+            }
+            .trade-card .trade-details>p>button.at-card-fold[aria-pressed=true] {
+                color:var(--profit-color,#65be86)!important;border-color:currentColor!important;
+            }
+            .trade-card .trade-details>p>button.at-card-fold:is(:focus-visible,:hover) {
+                outline:1px solid currentColor;outline-offset:1px;
+            }
+            /* Clip away the unused panel area. Only its empty bottom border
+               moves with the cut, preserving the native outline and corners. */
+            .trade-card>.editable-fields[data-at-fold-edge] {position:relative;}
+            .trade-card[data-at-fold-edge]::after, .trade-card>.editable-fields[data-at-fold-edge]::after {
+                content:"";position:absolute;pointer-events:none;inset:auto -1px -1px;height:20px;
+                border:inherit;border-radius:inherit;border-top-left-radius:0;border-top-right-radius:0;
+                box-shadow:inherit;outline:inherit;outline-offset:inherit;clip-path:inset(8px -5px -5px);
+            }
+            .trade-card [data-at-folding] {pointer-events:none!important;}
+            /* Active or edited stops must remain available. The quote selector
+               and protection popovers own their rows in both modes. */
+            html[data-at-cards-compact] .trade-card:not(.atdw-card)>.editable-fields>
+                ${stops},
+            html[data-at-cards-compact] .trade-card:not(.atdw-card)>.exhange-price-info ${details} {
+                display:none!important;
+            }
+        `;
+        document.head.append(style);
+
+        function paint(button) {
+            const title = compact ? "Full view for all cards" : "Compact view for all cards";
+            // Replacing the text node invalidates the site's :has() selectors
+            // across every header. Mutate the one character in place instead.
+            const label = compact ? "F" : "C";
+            if (button.firstChild) button.firstChild.data = label;
+            else button.textContent = label;
+            button.title = title;
+            button.setAttribute("aria-label", "Compact view for all cards");
+            button.setAttribute("aria-pressed", String(compact));
+        }
+
+        // Lay out each mode once. Keep the live native elements in their full
+        // layout while the compositor moves the panels between the two poses.
+        const duration = 320;
+        const easing = "cubic-bezier(.34,0,.38,1)";
+        let flight;
+
+        function setMode(folded) {
+            document.documentElement.toggleAttribute("data-at-cards-compact", folded);
+        }
+        setMode(compact);
+
+        function keepAnchor(button, top) {
+            if (!button.isConnected) return;
+            const shift = button.getBoundingClientRect().top - top;
+            if (Math.abs(shift) > 1) window.scrollBy({top:shift, behavior:"instant"});
+        }
+
+        function visibleParts(cards) {
+            const layers = [];
+            function add(el, parent, panel = false) {
+                const layer = {el, parent, panel};
+                layers.push(layer);
+                return layer;
+            }
+            for (const card of cards) {
+                const rect = card.getBoundingClientRect();
+                if (!rect.width || rect.right <= 0 || rect.left >= innerWidth ||
+                    rect.bottom < -300 || rect.top > innerHeight + 400) continue;
+                const frame = add(card, null, true);
+                for (const child of card.children) {
+                    if (child.tagName === "INPUT") continue;
+                    const fields = child.classList.contains("editable-fields") && !card.classList.contains("atdw-card");
+                    const market = child.classList.contains("exhange-price-info");
+                    const section = add(child, frame, fields || market);
+                    if (!fields && !market) continue;
+                    for (const part of child.children) {
+                        const layer = add(part, section);
+                        if (part.tagName === "TABLE") {
+                            for (const row of part.querySelectorAll(details + ", tr:has(> .pnl-cell), tr:has(> .pnl-cell) ~ tr"))
+                                add(row, layer);
+                        } else if (part.classList.contains("atdw-position-summary")) {
+                            for (const tile of part.querySelectorAll(".atdw-position-tile")) {
+                                const box = add(tile, layer, true);
+                                for (const field of tile.children) add(field, box);
+                            }
+                        }
+                    }
+                }
+            }
+            return layers;
+        }
+
+        function measure(layers, anchor, folded) {
+            const top = anchor.getBoundingClientRect().top;
+            for (const layer of layers) {
+                const r = layer.el.getBoundingClientRect();
+                if (!r.height) continue;
+                const height = r.height;
+                const box = {y:r.top - top, x:r.left, height};
+                if (folded) layer.small = box;
+                else {
+                    layer.full = box;
+                    layer.zoom = layer.el.currentCSSZoom || 1;
+                    if (layer.panel) {
+                        const css = getComputedStyle(layer.el);
+                        layer.bleed = Math.max(0, parseFloat(css.outlineWidth) + parseFloat(css.outlineOffset)) || 0;
+                        layer.radius = (parseFloat(css.borderBottomRightRadius) || 0) + layer.bleed;
+                    }
+                }
+            }
+        }
+
+        // Move by whole device pixels, relative to each parent's motion. An
+        // unchanged row keeps its original text rasterization throughout.
+        function animateLayer(layer, options, state) {
+            const {el, full, small, parent, zoom, panel, radius, bleed} = layer;
+            if (!small) {
+                el.setAttribute("data-at-folding", "");
+                state.outgoing.push(el);
+                state.animations.push(el.animate([{opacity:1}, {opacity:0,offset:.12}, {opacity:0}], options));
+                return;
+            }
+            const delta = axis => small[axis] - full[axis] -
+                (parent?.small && parent.full ? parent.small[axis] - parent.full[axis] : 0);
+            const x = Math.round(delta("x") * state.dpr);
+            const y = Math.round(delta("y") * state.dpr);
+            const cut = panel ? Math.round((full.height - small.height) * state.dpr) : 0;
+            if (!x && !y && !cut) return;
+
+            const ratio = state.dpr * zoom;
+            const steps = Math.max(Math.abs(x), Math.abs(y));
+            const start = {}, end = {};
+            if (x || y) {
+                start.easing = "steps(" + steps + ", end)";
+                start.transform = "translate(0px,0px)";
+                end.transform = "translate(" + x/ratio + "px," + y/ratio + "px)";
+            }
+            if (cut) {
+                const clip = amount => "inset(-24px " + -bleed + "px " + (amount - bleed) +
+                    "px round 0 0 " + radius + "px " + radius + "px)";
+                start.clipPath = clip(0);
+                end.clipPath = clip(cut / ratio);
+                if (el.matches(".trade-card,.editable-fields") && "pseudoElement" in KeyframeEffect.prototype) {
+                    el.setAttribute("data-at-fold-edge", "");
+                    state.edges.push(el);
+                    state.animations.push(el.animate([
+                        {transform:"translateY(0px)", easing:start.easing || "linear"},
+                        {transform:"translateY(" + -cut/ratio + "px)"}
+                    ], {...options, pseudoElement:"::after"}));
+                }
+            }
+            state.animations.push(el.animate([start, end], options));
+        }
+
+        function finish() {
+            if (!flight) return;
+            const {anchor, animations, outgoing, edges} = flight;
+            const top = anchor.getBoundingClientRect().top;
+            flight = null;
+            for (const animation of animations) animation.cancel();
+            for (const el of edges) el.removeAttribute("data-at-fold-edge");
+            for (const el of outgoing) el.removeAttribute("data-at-folding");
+            setMode(compact);
+            keepAnchor(anchor, top);
+        }
+
+        function toggle(event) {
+            event.stopPropagation();
+            const anchor = event.currentTarget;
+            const top = anchor.getBoundingClientRect().top;
+            const buttons = document.querySelectorAll(".trade-card .trade-details>p>button.at-card-fold");
+            const smooth = anchor.animate && window.KeyframeEffect && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+            if (!smooth) finish();
+            const cards = Array.from(buttons, button => button.closest(".trade-card"));
+            const layers = smooth && !flight ? visibleParts(cards) : [];
+            if (layers.length) measure(layers, anchor, compact);
+            compact = !compact;
+            for (const button of buttons) paint(button);
+            try { localStorage.setItem(key, String(compact)); } catch { /* Tab only. */ }
+
+            if (flight) {
+                flight.anchor = anchor;
+                // Reverse at the current pose. Before the first frame, reverse()
+                // would rewind to the far end and flash the opposite layout.
+                if (flight.animations[0].currentTime === 0) return finish();
+                for (const animation of flight.animations) animation.reverse();
+                return;
+            }
+            setMode(compact);
+            if (layers.length) {
+                measure(layers, anchor, compact);
+                if (compact) setMode(false);
+                const state = {anchor, dpr:window.devicePixelRatio || 1, animations:[], outgoing:[], edges:[]};
+                const {animations} = state;
+                const bottom = innerHeight - top + 12;
+                const options = {duration, easing, fill:"both", direction:compact ? "normal" : "reverse"};
+                for (const layer of layers) {
+                    const {full, small} = layer;
+                    if (!full || (small && (Math.min(full.y, small.y) > bottom ||
+                        Math.max(full.y + full.height, small.y + small.height) < -top - 12))) continue;
+                    // Only the top of the next row may be in view. Avoid a
+                    // second animated mask and border far below the viewport.
+                    if (small && Math.min(full.y + full.height, small.y + small.height) > bottom)
+                        layer.panel = false;
+                    animateLayer(layer, options, state);
+                }
+                if (animations.length) {
+                    flight = state;
+                    animations[0].onfinish = () => {
+                        if (flight?.animations === animations && animations[0].playState === "finished") finish();
+                    };
+                } else setMode(compact);
+            }
+            keepAnchor(anchor, top);
+        }
+
+        return function attach(card) {
+            const head = card.querySelector(".trade-details > p");
+            if (!head) return;
+            const share = head.querySelector(".card-share-button, [data-testid=card-share-button]");
+            const anchor = share || head.querySelector(".pin-button");
+            if (!anchor || anchor.nextElementSibling?.classList.contains("at-card-fold")) return;
+            let button = head.querySelector(".at-card-fold");
+            if (!button) {
+                button = document.createElement("button");
+                button.type = "button";
+                button.className = "at-card-fold";
+                button.addEventListener("click", toggle);
+                paint(button);
+            }
+            anchor.after(button);
+        };
+    }
+
+    let attachCardFold;
     function drawFee(card,pair) {
-        const anchor=card.querySelector('.trade-details .card-share-button, .trade-details [data-testid=card-share-button]') || card.querySelector('.trade-details .pin-button');
+        const anchor=card.querySelector('.trade-details .at-card-fold');
         let el=card.querySelector('.abp-fee');
         const rates=pair.map(x=>terminalRoundFeeRates[x.name]);
         if(!settings.fees || !anchor || rates.length!==2 || !rates.every(Number.isFinite)){el?.remove();return;}
@@ -1376,6 +1630,7 @@
         if(event.target.matches?.(maxOrdersSelector))highlightLimit(event.target);
     },true);
     function updateCard(card) {
+        attachCardFold(card);
         const rows=tableRows(card),pair=pairOf(card);
         drawLayout(card,rows);drawMarkets(card,rows,pair);drawFunding(card,rows,pair);drawFee(card,pair);drawTimer(card);
         highlightLimit(card.querySelector(maxOrdersSelector));
@@ -1660,33 +1915,40 @@
     .trade-card.abp-density .started-at-timer{min-width:0;overflow:hidden;text-overflow:ellipsis}
     .abp-elapsed,.abp-funding,.abp-history,.atl-live-row{font-variant-numeric:tabular-nums}
     .abp-elapsed{color:var(--profit-color);white-space:nowrap}
-    .trade-card .trade-details:has(.abp-fee){container-type:inline-size}
-    .trade-details p:has(>.abp-fee){display:flex;align-items:center;gap:4px;margin:4px 2px;min-width:0}
-    .trade-details p:has(>.abp-fee)>:is(button,.copy-mark,.abp-fee){flex:none;margin:0}
-    .trade-details p:has(>.abp-fee)>strong{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis;
-      font-size:clamp(12px,calc(4cqi - 3px),15px)}
-    .trade-details p:has(>.abp-fee)>.copy-mark{width:24px}
-    .trade-details p:has(>.abp-fee)>.copy-mark svg{max-width:100%}
-    .trade-details p:has(>.abp-fee)>.arbitrage-info{margin:0 0 0 auto;float:none;white-space:nowrap;font-size:clamp(12px,3.65cqi,15px)}
-    .trade-details p>.abp-fee{display:inline-flex;align-items:center;box-sizing:border-box;min-height:21px;
-      padding:1px 5px;white-space:nowrap;font:600 11px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;
+    .trade-card .trade-details{container:abp-header / inline-size}
+    .trade-card .trade-details>p:has(>.at-card-fold){
+      --action:24px;display:grid;grid-template-columns:repeat(3,var(--action)) minmax(0,1fr) auto;
+      grid-template-rows:26px var(--action);align-items:center;gap:3px 4px;min-width:0;margin:2px 0 6px}
+    .trade-card .trade-details>p:has(>.at-card-fold):has(>.copy-mark){
+      grid-template-columns:repeat(4,var(--action)) minmax(0,1fr) auto}
+    .trade-card .trade-details>p:has(>.at-card-fold)>button{
+      margin:0;padding:0;width:var(--action);min-width:0;height:var(--action);box-sizing:border-box;grid-row:2}
+    .trade-card .trade-details>p:has(>.at-card-fold)>.favorites-star-button{grid-area:1 / 1;background-size:22px}
+    .trade-card .trade-details>p:has(>.at-card-fold)>strong{
+      grid-area:1 / 2 / 2 / -1;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis;
+      font-size:clamp(16px,5cqi,20px);line-height:1.2}
+    .trade-card .trade-details>p:has(>.abp-fee)>strong{margin-right:76px}
+    .trade-details p>.abp-fee{grid-area:1 / -2;justify-self:end;display:inline-flex;align-items:center;
+      box-sizing:border-box;min-height:23px;padding:1px 5px;white-space:nowrap;
+      font:600 12px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;
       background:color-mix(in srgb,var(--profit-color) 10%,var(--ui-panel));color:var(--profit-color);
       border:1px solid color-mix(in srgb,var(--profit-color) 48%,var(--ui-panel));border-radius:5px}
-    @container (min-width:361px) and (max-width:448px){
-      .trade-details p:has(>.abp-fee){gap:3px}
-      .trade-details p:has(>.abp-fee)>.arbitrage-info{font-size:12px}
-      .trade-details p:has(>.abp-fee)>.favorites-star-button{width:22px;background-size:21px}
-      .trade-details p:has(>.abp-fee)>.abp-fee{padding-inline:3px}
+    .trade-details p:has(>.at-card-fold)>.pin-button{grid-column:1}
+    .trade-details p:has(>.at-card-fold)>.card-share-button{grid-column:2}
+    .trade-details p>.at-card-fold{grid-column:3}
+    .trade-details p:has(>.at-card-fold)>.copy-mark{grid-area:2 / 4;margin:0;width:var(--action)}
+    .trade-details p:has(>.at-card-fold)>.copy-mark svg{max-width:100%}
+    .trade-details p:has(>.at-card-fold)>.drain-mode{grid-area:2 / -3;justify-self:start;margin:0;white-space:nowrap;font-size:12px}
+    .trade-details p:has(>.at-card-fold)>.arbitrage-info{
+      grid-area:2 / -2;justify-self:end;margin:0;float:none;white-space:nowrap;font-size:clamp(12px,3.7cqi,15px)}
+    .trade-details p:has(>.at-card-fold)>.exit-mode{grid-column:1 / -1}
+    .trade-details p:has(>.at-card-fold)>.exit-mode:empty{display:none}
+    @container abp-header (max-width:360px){
+      .trade-card .trade-details>p:has(>.at-card-fold){--action:22px;gap:3px}
+      .trade-details p:has(>.at-card-fold)>.drain-mode{font-size:11px;padding-inline:3px}
     }
-    @container (max-width:392px){
-      .trade-details p:has(>.abp-fee){gap:2px}
-      .trade-details p:has(>.abp-fee)>:is(.pin-button,.card-share-button,.copy-mark){width:21px}
-      .trade-details p:has(>.abp-fee)>.abp-fee{font-size:10px;padding-inline:3px}
-    }
-    @container (max-width:360px){
-      .trade-details p:has(>.abp-fee){flex-wrap:wrap;row-gap:1px}
-      .trade-details p:has(>.abp-fee)>strong{font-size:14px;max-width:calc(100% - 168px)}
-      .trade-details p:has(>.abp-fee)>.arbitrage-info{flex-basis:100%;text-align:right;font-size:13px}
+    @container abp-header (max-width:320px){
+      .trade-details p:has(>.at-card-fold):has(>.drain-mode)>.arbitrage-info{grid-area:3 / 1 / 4 / -1}
     }
     html .trade-card .editable-fields input[data-field=maxOrderCount][data-abp-zero]{
       background-color:color-mix(in srgb,#e3a339 16%,var(--bg-input))!important;
@@ -1923,6 +2185,7 @@
     }
     function start(){
         const style=owned('style','');style.textContent=packCss+protectionCss;document.head.append(style);
+        attachCardFold=createCardFold();
         mountSettings();applySettings();
         let path=location.pathname;
         const observer=new MutationObserver(batch=>{
@@ -1930,7 +2193,7 @@
             let signals=false,history=false,nav=false,pipHead=false;
             for(const r of batch){
                 const el=elementOf(r.target);
-                if(!el || el.closest('[data-abp-owned],.atd-protection-bar,.atd-level-menu,.atd-tick-panel'))continue;
+                if(!el || el.closest('[data-abp-owned],.at-card-fold,.atd-protection-bar,.atd-level-menu,.atd-tick-panel'))continue;
                 if(r.attributeName==='value'){
                     if(el.matches(maxOrdersSelector))highlightLimit(el);
                     continue;
