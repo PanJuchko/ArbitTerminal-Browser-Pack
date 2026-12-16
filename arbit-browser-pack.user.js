@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ArbitTerminal · Browser Pack
 // @namespace    ArbitTerminal.BrowserPack
-// @version      1.0.6
+// @version      1.0.7
 // @homepageURL  https://github.com/PanJuchko/ArbitTerminal-Browser-Pack
 // @updateURL    https://raw.githubusercontent.com/PanJuchko/ArbitTerminal-Browser-Pack/main/arbit-browser-pack.user.js
 // @downloadURL  https://raw.githubusercontent.com/PanJuchko/ArbitTerminal-Browser-Pack/main/arbit-browser-pack.user.js
@@ -900,7 +900,8 @@
     function terminalSectionCss(scope, light, graphite) {
         const root = "html.atd-sectioned-cards";
         const card = root + " " + scope;
-        const lightRoot = root + light, graphiteRoot = root + graphite;
+        const fields = "html " + scope + ">.editable-fields";
+        const popup = fields + ">:is(.grid-panel,.grid-ladder)";
         return `
         html:not(.atd-sectioned-cards) ${scope} .atd-prot-levels button :is(svg,span) {display:none}
         html:not(.atd-sectioned-cards) ${scope} .atd-prot-levels b {font:inherit}
@@ -910,29 +911,32 @@
         html:not(.atd-sectioned-cards) ${scope} .atd-protection-bar .atd-prot-levels {
             width:min(100%,var(--atd-close-field-width,119px));
         }
-        ${card} {
-            --atd-terminal-fee-width:80px;
+        /* The native Grid controls use the same palette in both layouts. */
+        html ${scope} {
             --atc-bg:#11192a;--atc-panel:#192337;--atc-field:#111b2d;--atc-bg-idle:#060912;--atc-panel-idle:#101728;
             --atc-entry:#ceb7ed;
             --atc-text:#f3f6fb;--atc-muted:#b5c1d3;--atc-quiet:#97a8c5;--atc-line:#2c394e;--atc-border:#40506a;
             --atc-accent:#92b9ff;--atc-up:#70daad;--atc-down:#ff9298;--atc-warn:#f3bc76;--atc-badge-bg:#212e45;
             --atc-active-bg:#21395a;--atc-active-border:#426089;--atc-disabled:#96a6bf;
         }
-        ${lightRoot} ${scope} {
+        html${light} ${scope} {
             --atc-bg:#fff;--atc-panel:#eff0f1;--atc-field:#fdfdfd;--atc-bg-idle:#e5e7e9;--atc-panel-idle:#dcdfe2;
             --atc-entry:#703e8d;
             --atc-text:#14191e;--atc-muted:#353c45;--atc-quiet:#525962;--atc-line:#c7cbcf;--atc-border:#7b818a;
             --atc-accent:#1957a1;--atc-up:#08693f;--atc-down:#b2253c;--atc-warn:#874a00;--atc-badge-bg:#eff0f1;
-            --atc-active-bg:#e6effc;--atc-active-border:#6586b5;--atc-disabled:#6d767e;color-scheme:light;
+            --atc-active-bg:#e6effc;--atc-active-border:#6586b5;--atc-disabled:#6d767e;
         }
-        ${graphiteRoot} ${scope} {
+        html${graphite} ${scope} {
             --atc-bg:#282725;--atc-panel:#1e1e1d;--atc-field:#302f2d;--atc-bg-idle:#191918;--atc-panel-idle:#141413;
             --atc-entry:#d5b3e8;
             --atc-text:#f0eee9;--atc-muted:#c8c5bf;--atc-quiet:#aaa8a2;--atc-line:#41403d;--atc-border:#555451;
             --atc-accent:#e3c69c;--atc-up:#7cdb9b;--atc-down:#ff8e8c;--atc-warn:#ffc267;--atc-badge-bg:#383733;
-            --atc-active-bg:#40372d;--atc-active-border:#806b50;--atc-disabled:#898a85;color-scheme:dark;
+            --atc-active-bg:#40372d;--atc-active-border:#806b50;--atc-disabled:#898a85;
         }
+        ${root}${light} ${scope} {color-scheme:light}
+        ${root}${graphite} ${scope} {color-scheme:dark}
         ${card} {
+            --atd-terminal-fee-width:80px;
             --atd-classic-background:var(--atc-bg);--atd-classic-panel-background:var(--atc-panel);
             --atd-classic-idle-background:var(--atc-bg-idle);--atd-classic-idle-panel:var(--atc-panel-idle);
             --atd-classic-text:var(--atc-text);--atd-classic-muted:var(--atc-muted);--atd-classic-entry:var(--atc-entry);
@@ -988,7 +992,7 @@
             content:"";position:absolute;right:2px;top:50%;width:5px;height:5px;pointer-events:none;
             border-right:1.5px solid;border-bottom:1.5px solid;transform:translateY(-70%) rotate(45deg);
         }
-        ${card} .editable-fields .field-group input:is([type=text],[type=number]):not(.be-value,[data-abp-zero],[data-atd-zero],.invalid,[aria-invalid=true]) {
+        ${card} .editable-fields .field-group input:is([type=text],[type=number]):not(.grid-value,.be-value,[data-abp-zero],[data-atd-zero],.invalid,[aria-invalid=true]) {
             color:var(--atc-text)!important;background:var(--atc-field)!important;
             border:1px solid var(--atc-border)!important;border-radius:4px;font-weight:550;
         }
@@ -1126,6 +1130,93 @@
         ${card} .spread-history-bar button {font:500 12px/1.3 "Segoe UI",sans-serif;padding:3px 7px}
         ${card} .card-footer {font-size:12px;color:var(--atc-muted)}
         ${card} .card-footer .started-at-timer {font-weight:500}
+
+        /* Only the two native siblings float. The preview inside the editor
+           stays in its scrollable content, with the actions always reachable. */
+        ${fields}:has(>.grid-panel,>.grid-ladder) {position:relative;overflow:visible!important;z-index:8}
+        ${fields}>.grid-row {min-height:24px;align-items:center}
+        ${fields} .grid-off {color:var(--atc-muted)}
+        ${fields} .grid-row .grid-toggle-btn,
+        ${popup} :is(.grid-panel-actions button,.at-grid-close) {
+            box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+            height:23px;padding:0 8px!important;cursor:pointer;font:600 12px/1 "Segoe UI",sans-serif;
+            background:var(--atc-field)!important;color:var(--atc-muted)!important;
+            border:1px solid var(--atc-border)!important;border-radius:5px;box-shadow:none!important;
+        }
+        ${fields} .grid-row .grid-icon-btn {width:27px;padding:0!important}
+        ${fields} .grid-row .grid-toggle-btn:is(:hover,:focus-visible,[aria-expanded=true]),
+        ${popup} .at-grid-close:hover,${popup} .grid-panel-actions .save-btn:enabled {
+            color:var(--atc-accent)!important;background:var(--atc-active-bg)!important;
+            border-color:var(--atc-active-border)!important;
+        }
+        ${fields} .grid-row .grid-badge,${fields} .field-group input.grid-value {
+            color:var(--atc-accent)!important;background:var(--atc-active-bg)!important;
+            border:1px solid var(--atc-active-border)!important;box-shadow:none;opacity:1;
+        }
+        ${popup} {
+            position:absolute!important;inset:auto 0!important;z-index:10;
+            box-sizing:border-box;width:auto!important;max-height:min(var(--at-grid-height,520px),74dvh);overflow:auto!important;
+            margin:var(--at-grid-offset,2px) 0 0!important;padding:12px!important;border-radius:10px;
+            border:1px solid var(--atc-border)!important;background:var(--atc-bg)!important;
+            color:var(--atc-text)!important;box-shadow:0 6px 24px #0004,0 1px 4px #0002;
+            font:400 12px/1.35 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
+        }
+        ${fields}>.grid-panel::before {content:none!important}
+        ${fields}>.grid-ladder::before {content:"Grid ladder";display:block}
+        ${fields}>.grid-ladder::before,${popup} .grid-panel-title {
+            font:700 14px/20px "Segoe UI",sans-serif;color:var(--atc-text)!important;
+            margin:0 26px 10px 0;
+        }
+        ${popup} .grid-panel-title span {
+            display:block;color:var(--atc-muted)!important;margin:3px -23px 0 0;font:400 12px/1.35 "Segoe UI",sans-serif;
+            text-wrap:balance;
+        }
+        ${popup} button.at-grid-close {
+            position:absolute;right:8px;top:8px;width:26px;height:26px;font-size:17px;padding:0!important;
+        }
+        ${popup} .grid-panel-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+        ${popup} label.grid-panel-field {
+            color:var(--atc-muted)!important;background:none!important;border:0!important;
+            width:auto;min-width:0;padding:0;gap:4px;font:600 12px/1.25 "Segoe UI",sans-serif;
+        }
+        ${popup} .grid-panel-field.grid-tone-entry {color:var(--atc-up)!important}
+        ${popup} .grid-panel-field.grid-tone-exit {color:var(--atc-down)!important}
+        ${popup} .grid-panel-field.grid-tone-floor {grid-column:1/-1}
+        ${popup} .grid-panel-field .grid-help {color:var(--atc-muted);border-color:var(--atc-border)}
+        ${popup} .grid-panel-field .grid-help:is(:hover,:focus-visible) {color:var(--atc-accent);border-color:currentColor}
+        ${popup} .grid-panel-field input[data-grid-field] {
+            box-sizing:border-box;min-width:0;width:100%!important;height:30px;padding:4px 8px;
+            border:1px solid var(--atc-border)!important;border-radius:5px;
+            color:var(--atc-text)!important;background:var(--atc-field)!important;font:600 13px "Segoe UI",sans-serif;
+        }
+        ${popup} .grid-panel-field input[data-grid-field]:focus {
+            border-color:var(--atc-accent)!important;box-shadow:0 0 0 2px var(--atc-active-bg);
+        }
+        ${popup} :is(.grid-panel-invalid,.grid-panel-error,.grid-panel-warning,.grid-ladder-note) {
+            color:var(--atc-down)!important;background:color-mix(in srgb,currentColor 9%,var(--atc-bg))!important;
+            padding:6px 8px;margin-top:9px;border-radius:5px;font:600 12px/1.4 "Segoe UI",sans-serif;
+        }
+        ${popup} :is(.grid-panel-warning,.grid-ladder-note) {color:var(--atc-warn)!important}
+        ${popup} .grid-panel-actions {
+            position:sticky;bottom:-12px;margin:0 -12px -12px;padding:10px 12px 12px;gap:8px;
+            background:var(--atc-bg)!important;
+        }
+        ${popup} .grid-panel-actions button {height:30px;flex:1;width:auto!important;opacity:1!important}
+        ${popup} .grid-panel-actions button:disabled {cursor:not-allowed;color:var(--atc-disabled)!important;opacity:.7!important}
+        ${popup} .grid-panel-actions .grid-remove-btn:enabled {color:var(--atc-down)!important}
+        ${popup} .grid-panel-actions button:enabled:hover {border-color:currentColor!important}
+        ${fields} .grid-ladder table {margin-top:8px;border:0;box-shadow:none}
+        ${fields} .grid-ladder table :is(th,td) {
+            background:var(--atc-panel)!important;border-color:var(--atc-line)!important;color:var(--atc-text)!important;
+            font:500 12px/1.4 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;padding:4px 6px;
+        }
+        ${fields} .grid-ladder table :is(th,.is-floor td) {color:var(--atc-muted)!important}
+        ${fields} .grid-ladder table td.grid-ladder-open {color:var(--atc-up)!important}
+        ${fields} .grid-ladder table td.grid-ladder-close {color:var(--atc-down)!important}
+        ${fields} .grid-ladder table :is(.is-open,.is-partial) td {background:var(--atc-active-bg)!important}
+        ${fields} .grid-ladder table .is-next td {
+            background:color-mix(in srgb,var(--atc-warn) 12%,var(--atc-bg))!important;color:var(--atc-warn)!important;
+        }
         `;
     }
 
@@ -1591,6 +1682,7 @@
     }
     // Keep this controller identical in SignalBridge and the standalone Browser Pack.
     function createCardFold() {
+        installGridOverlay();
         const key = "arbit-compact-cards-v1";
         let compact = false;
         try {
@@ -1628,6 +1720,7 @@
             .trade-card [data-at-folding] {pointer-events:none!important;}
             /* Active or edited stops must remain available. The quote selector
                and protection popovers own their rows in both modes. */
+            html[data-at-cards-compact] .trade-card>.editable-fields>:is(.grid-row,.grid-panel,.grid-ladder),
             html[data-at-cards-compact] .trade-card>.editable-fields>
                 ${stops},
             html[data-at-cards-compact] .trade-card>.exhange-price-info ${details} {
@@ -1853,6 +1946,73 @@
             }
             anchor.after(button);
         };
+    }
+
+    // React owns the draft, validation, preview and Save/Remove actions. Keep
+    // its nodes in place and dismiss only via the row's own expanded toggle.
+    function installGridOverlay() {
+        const panels = ".trade-card>.editable-fields>:is(.grid-panel,.grid-ladder)";
+        const trigger = ".trade-card>.editable-fields>.grid-row .grid-toggle-btn";
+        let current;
+        function fit(panel, row) {
+            // Measure only on opening. Leave space for the fixed navigation
+            // and balances, including when the terminal zooms the card.
+            const rect = row.getBoundingClientRect();
+            const scale = rect.width / row.offsetWidth;
+            if (!scale || !Number.isFinite(scale)) return;
+            let bottom = innerHeight;
+            for (const bar of document.querySelectorAll(".wb-pill.wb-mobile,.wb-bar.wb-desktop,.tabbar")) {
+                const bounds = bar.getBoundingClientRect();
+                if (bounds.height && bounds.top > 0) bottom = Math.min(bottom, bounds.top);
+            }
+            bottom -= 10;
+            const height = Math.min(520 * scale, innerHeight * .74);
+            const start = panel.getBoundingClientRect();
+            const top = Math.max(56, Math.min(start.top, bottom - Math.min(height, start.height)));
+            panel.style.setProperty("--at-grid-offset", 2 + (top - start.top) / scale + "px");
+            panel.style.setProperty("--at-grid-height", Math.max(160, Math.min(height, bottom - top)) / scale + "px");
+        }
+
+        function dismiss(restoreFocus) {
+            const row = current;
+            current = null;
+            if (!row?.isConnected) return;
+            const open = row.querySelector('.grid-toggle-btn[aria-expanded="true"]');
+            if (!open) return;
+            const selector = open.matches(".grid-ladder-btn") ? ".grid-ladder-btn" : ".grid-toggle-btn:not(.grid-ladder-btn)";
+            open.click();
+            if (restoreFocus) requestAnimationFrame(() => row.querySelector(selector)?.focus({preventScroll:true}));
+        }
+
+        document.addEventListener("click", event => {
+            const button = event.target.closest?.(trigger);
+            if (current && !current.contains(event.target) && !event.target.closest?.(panels)) dismiss(false);
+            if (!button || button.getAttribute("aria-expanded") !== "false") return;
+            const row = button.closest(".grid-row");
+            // Edit replaces a standalone ladder. Close that preview first so
+            // the native Cancel action won't reopen it behind the editor.
+            if (row === current) dismiss(false);
+            current = row;
+            requestAnimationFrame(() => {
+                const panel = row.nextElementSibling;
+                if (row !== current || !panel?.matches(panels) || panel.querySelector(".at-grid-close")) return;
+                fit(panel, row);
+                panel.setAttribute("role", "dialog");
+                panel.setAttribute("aria-label", "Grid ladder");
+                const close = document.createElement("button");
+                close.type = "button";
+                close.className = "at-grid-close";
+                close.setAttribute("aria-label", "Close grid ladder");
+                close.textContent = "×";
+                close.addEventListener("click", () => dismiss(true));
+                panel.prepend(close);
+            });
+        }, true);
+        document.addEventListener("keydown", event => {
+            if (event.key !== "Escape" || event.isComposing || !current?.nextElementSibling?.matches(panels)) return;
+            event.preventDefault();
+            dismiss(true);
+        });
     }
 
     let attachCardFold;
@@ -2214,6 +2374,9 @@
     .trade-card.abp-outline:is(.force-close,.exit-mode){--abp-edge:var(--loss-color,#ed8882)}
     html[data-abp-density] .trade-cards-group{gap:8px;padding-block:4px;grid-template-columns:repeat(auto-fill,minmax(min(390px,100%),1fr))}
     .trade-card.abp-density{padding:7px}
+    @media(max-width:767px){
+        body:has(.trade-card>.editable-fields>.grid-row>.grid-toggle-btn[aria-expanded=true]) #arbit-browser-pack{visibility:hidden}
+    }
     .trade-card.abp-terminal .editable-fields .side-row{min-height:24px}
     .trade-card.abp-density .exhange-price-info{position:relative;container-type:inline-size}
     .trade-card.abp-density .exhange-price-info table{width:100%;table-layout:fixed;border-collapse:collapse}
